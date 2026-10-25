@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>StreamCord - Compartilhamento de Tela WebRTC</title>
+
+  <!-- Biblioteca PeerJS para Conexão P2P -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+
+  <style>
+    :root {
+      --bg-dark: #090a0f;
+      --card-dark: #12141d;
+      --sidebar-dark: #0d0e14;
+      --border-color: #222536;
+      --blurple: #5865f2;
+      --blurple-hover: #4752c4;
+      --green: #23a55a;
+      --green-hover: #1db954;
+      --red: #f23f43;
+      --yellow: #f0b232;
+      --text-main: #f2f3f5;
+      --text-muted: #949ba4;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      background-color: var(--bg-dark);
+      color: var(--text-main);
+      height: 100vh;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    /* AVISO DE CONTEXTO INSEGURA (HTTP / FILE) */
+    .https-warning {
+      background-color: rgba(242, 63, 67, 0.15);
+      border: 1px solid var(--red);
+      color: #ff8f8f;
+      padding: 12px;
+      border-radius: 12px;
+      font-size: 11px;
+      line-height: 1.4;
+      text-align: left;
+      margin-bottom: 16px;
+    }
+
+    /* TOASTS DE NOTIFICAÇÃO */
+    #toastContainer {
+      position: fixed;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 100;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      width: 90%;
+      max-width: 360px;
+      pointer-events: none;
+    }
+
+    .toast {
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #fff;
+      background-color: var(--blurple);
+      box-shadow: 0 8px 20px rgba(0,0,0,0.6);
+      text-align: center;
+      pointer-events: auto;
+      animation: slideDown 0.3s ease forwards;
+    }
+
+    .toast.success { background-color: var(--green); color: #fff; }
+    .toast.error { background-color: var(--red); color: #fff; }
+    .toast.warning { background-color: var(--yellow); color: #000; }
+
+    @keyframes slideDown {
+      from { opacity: 0; transform: translateY(-10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* CABEÇALHO */
+    header {
+      background-color: var(--sidebar-dark);
+      border-bottom: 1px solid var(--border-color);
+      padding: 10px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 30;
+      shrink: 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-logo {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--blurple), #a855f7);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-weight: bold;
+      font-size: 16px;
+    }
+
+    .brand-title {
+      font-size: 15px;
+      font-weight: 800;
+      color: #fff;
+      line-height: 1.1;
+    }
+
+    .brand-sub {
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+
+    .status-badge {
+      background-color: var(--card-dark);
+      border: 1px solid var(--border-color);
+      padding: 6px 10px;
+      border-radius: 20px;
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background-color: #5865f2;
+    }
+
+    .status-dot.live { background-color: var(--red); box-shadow: 0 0 8px var(--red); }
+    .status-dot.connecting { background-color: var(--yellow); }
+
+    /* LAYOUT DA APLICAÇÃO */
+    main {
+      flex: 1;
+      display: flex;
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* ÁREA DO PLAYER */
+    .player-area {
+      flex: 1;
+      background: #000;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    video {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background-color: #000;
+    }
+
+    /* TELA DE BOAS-VINDAS / PAINEL */
+    .welcome-screen {
+      position: absolute;
+      inset: 0;
+      background-color: var(--bg-dark);
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      overflow-y: auto;
+    }
+
+    .card {
+      background-color: var(--card-dark);
+      border: 1px solid var(--border-color);
+      border-radius: 18px;
+      padding: 22px;
+      width: 100%;
+      max-width: 400px;
+      text-align: center;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.6);
+    }
+
+    .card-title {
+      font-size: 18px;
+      font-weight: 800;
+      margin-bottom: 6px;
+    }
+
+    .card-desc {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 18px;
+      line-height: 1.4;
+    }
+
+    .btn {
+      width: 100%;
+      padding: 12px 16px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 700;
+      border: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: opacity 0.2s, transform 0.1s;
+    }
+
+    .btn:active { transform: scale(0.98); }
+    .btn-blurple { background-color: var(--blurple); color: #fff; }
+    .btn-green { background-color: var(--green); color: #fff; }
+    .btn-dark { background-color: var(--border-color); color: var(--text-main); }
+    .btn-red { background-color: var(--red); color: #fff; }
+
+    .fps-selector {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .fps-btn {
+      flex: 1;
+      padding: 8px;
+      border-radius: 8px;
+      border: 1px solid var(--border-color);
+      background-color: var(--bg-dark);
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    .fps-btn.active {
+      border-color: var(--blurple);
+      background-color: rgba(88, 101, 242, 0.15);
+      color: var(--blurple);
+    }
+
+    .divider {
+      display: flex;
+      align-items: center;
+      margin: 16px 0;
+      color: var(--text-muted);
+      font-size: 10px;
+      font-weight: bold;
+      text-transform: uppercase;
+    }
+    .divider::before, .divider::after {
+      content: "";
+      flex: 1;
+      border-bottom: 1px solid var(--border-color);
+    }
+    .divider span { padding: 0 8px; }
+
+    .join-box {
+      display: flex;
+      gap: 8px;
+    }
+
+    .input-code {
+      flex: 1;
+      background-color: var(--bg-dark);
+      border: 1px solid var(--border-color);
+      border-radius: 10px;
+      padding: 10px;
+      color: #fff;
+      font-size: 13px;
+      font-family: monospace;
+      text-transform: uppercase;
+      outline: none;
+    }
+
+    .input-code:focus { border-color: var(--green); }
+
+    /* CONTROLES DO REPRODUTOR */
+    .controls-bar {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: linear-gradient(to top, rgba(0,0,0,0.95), transparent);
+      padding: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 25;
+    }
+
+    .btn-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background-color: rgba(255,255,255,0.12);
+      backdrop-filter: blur(8px);
+      border: none;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 14px;
+    }
+
+    /* GAVETA DE CHAT */
+    .chat-drawer {
+      width: 320px;
+      background-color: var(--sidebar-dark);
+      border-left: 1px solid var(--border-color);
+      display: flex;
+      flex-direction: column;
+      transition: transform 0.3s ease;
+      z-index: 40;
+    }
+
+    @media (max-width: 768px) {
+      .chat-drawer {
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        width: 100%;
+        height: 50vh;
+        border-left: none;
+        border-top: 1px solid var(--border-color);
+        border-radius: 18px 18px 0 0;
+        transform: translateY(100%);
+        box-shadow: 0 -10px 30px rgba(0,0,0,0.8);
+      }
+
+      .chat-drawer.open {
+        transform: translateY(0);
+      }
+    }
+
+    .chat-header {
+      padding: 12px 16px;
+      background-color: var(--card-dark);
+      border-bottom: 1px solid var(--border-color);
+      font-size: 12px;
+      font-weight: bold;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .chat-messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .chat-msg {
+      background-color: var(--card-dark);
+      padding: 8px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border-color);
+      word-break: break-word;
+    }
+
+    .chat-user {
+      color: var(--blurple);
+      font-weight: bold;
+      margin-right: 4px;
+    }
+
+    .chat-form {
+      padding: 10px;
+      border-top: 1px solid var(--border-color);
+      display: flex;
+      gap: 8px;
+    }
+
+    .chat-input {
+      flex: 1;
+      background-color: var(--card-dark);
+      border: 1px solid var(--border-color);
+      border-radius: 10px;
+      padding: 10px;
+      color: #fff;
+      font-size: 12px;
+      outline: none;
+    }
+
+    .mobile-chat-toggle {
+      display: none;
+    }
+
+    @media (max-width: 768px) {
+      .mobile-chat-toggle {
+        display: flex;
+        position: absolute;
+        top: 12px;
+        right: 12px;
+        z-index: 25;
+        background-color: var(--blurple);
+        color: #fff;
+        border: none;
+        padding: 8px 14px;
+        border-radius: 20px;
+        font-size: 11px;
+        font-weight: bold;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+      }
+    }
+
+    .audio-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(0,0,0,0.85);
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+
+  <!-- TOASTS DE NOTIFICAÇÃO -->
+  <div id="toastContainer"></div>
+
+  <!-- CABEÇALHO -->
+  <header>
+    <div class="brand">
+      <div class="brand-logo">🖥️</div>
+      <div>
+        <div class="brand-title">StreamCord</div>
+        <div class="brand-sub">Transmissão de Tela P2P</div>
+      </div>
+    </div>
+
+    <div class="status-badge">
+      <span id="statusDot" class="status-dot"></span>
+      <span id="statusText">Aguardando</span>
+    </div>
+  </header>
+
+  <!-- ÁREA PRINCIPAL -->
+  <main>
+
+    <!-- PALCO DO REPRODUTOR -->
+    <section class="player-area">
+
+      <!-- BOTÃO CHAT MOBILE -->
+      <button id="btnToggleMobileChat" class="mobile-chat-toggle">
+        💬 Chat (<span id="chatCount">0</span>)
+      </button>
+
+      <!-- TELA INICIAL -->
+      <div id="welcomeScreen" class="welcome-screen">
+        <div class="card">
+          <h2 class="card-title">Compartilhar Tela</h2>
+          <p class="card-desc">Transmita a tela do seu celular ou computador diretamente para amigos via WebRTC P2P.</p>
+
+          <!-- AVISO HTTPS CASO ABERTO INSEGURA -->
+          <div id="httpsWarningBanner" class="https-warning hidden">
+            ⚠️ <strong>Modo Inseguro Detectado:</strong><br>
+            A transmissão de tela no celular exige conexão segura (HTTPS). Se estiver usando celular, publique o arquivo no <b>GitHub Pages</b> ou <b>Vercel</b> para liberar a captura.
+          </div>
+
+          <!-- SELETOR DE FRAME RATE -->
+          <div class="fps-selector">
+            <button id="fps30" class="fps-btn active">30 FPS (Padrão)</button>
+            <button id="fps60" class="fps-btn">60 FPS (Jogos)</button>
+          </div>
+
+          <button id="btnStartScreen" class="btn btn-blurple">
+            🖥️ Transmitir Minha Tela
+          </button>
+
+          <div class="divider"><span>ou entrar em uma sala</span></div>
+
+          <div class="join-box">
+            <input type="text" id="inputRoomId" placeholder="CÓDIGO" class="input-code" maxlength="8">
+            <button id="btnJoinRoom" class="btn btn-green" style="width: auto;">Entrar</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- REPRODUTOR DE VÍDEO -->
+      <video id="mainVideo" autoplay playsinline></video>
+
+      <!-- DESMUTAR AUTOPLAY -->
+      <div id="audioOverlay" class="audio-overlay hidden">
+        <button id="btnUnmute" class="btn btn-blurple" style="width: auto; padding: 14px 24px;">
+          🔊 Toque para Ativar Som
+        </button>
+      </div>
+
+      <!-- BARRA DE CONTROLES DO REPRODUTOR -->
+      <div id="playerControls" class="controls-bar hidden">
+        <div style="display: flex; gap: 8px;">
+          <button id="btnCopyCode" class="btn btn-dark" style="padding: 6px 12px; font-size: 11px;">
+            📋 Copiar Link
+          </button>
+        </div>
+
+        <div style="display: flex; gap: 8px;">
+          <button id="btnPiP" class="btn-icon" title="Picture in Picture">🖼️</button>
+          <button id="btnFullscreen" class="btn-icon" title="Tela Cheia">⛶</button>
+          <button id="btnStopStream" class="btn btn-red hidden" style="padding: 6px 12px; font-size: 11px;">
+            Encerrar
+          </button>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- GAVETA DE CHAT -->
+    <aside id="chatDrawer" class="chat-drawer">
+      <div class="chat-header">
+        <span>💬 Chat ao Vivo</span>
+        <span id="displayRoomCode" style="font-family: monospace; color: var(--green);">---</span>
+      </div>
+
+      <div id="chatMessages" class="chat-messages">
+        <div style="text-align: center; color: var(--text-muted); font-size: 11px;">
+          Conecte-se a uma sala para interagir.
+        </div>
+      </div>
+
+      <form id="chatForm" class="chat-form">
+        <input type="text" id="chatInput" placeholder="Enviar mensagem..." class="chat-input" maxlength="200">
+        <button type="submit" class="btn btn-blurple" style="width: auto; padding: 10px 14px;">Enviar</button>
+      </form>
+    </aside>
+
+  </main>
+
+  <!-- LÓGICA DE FUNCIONAMENTO -->
+  <script>
+    const STATE = {
+      peer: null,
+      stream: null,
+      connections: [],
+      dataConn: null,
+      isHost: false,
+      targetFps: 30,
+      username: 'User_' + Math.floor(1000 + Math.random() * 9000),
+      messageCount: 0
+    };
+
+    const DOM = {
+      welcomeScreen: document.getElementById('welcomeScreen'),
+      btnStartScreen: document.getElementById('btnStartScreen'),
+      btnJoinRoom: document.getElementById('btnJoinRoom'),
+      inputRoomId: document.getElementById('inputRoomId'),
+      statusDot: document.getElementById('statusDot'),
+      statusText: document.getElementById('statusText'),
+      mainVideo: document.getElementById('mainVideo'),
+      playerControls: document.getElementById('playerControls'),
+      btnStopStream: document.getElementById('btnStopStream'),
+      btnCopyCode: document.getElementById('btnCopyCode'),
+      btnPiP: document.getElementById('btnPiP'),
+      btnFullscreen: document.getElementById('btnFullscreen'),
+      audioOverlay: document.getElementById('audioOverlay'),
+      btnUnmute: document.getElementById('btnUnmute'),
+      chatDrawer: document.getElementById('chatDrawer'),
+      btnToggleMobileChat: document.getElementById('btnToggleMobileChat'),
+      chatCount: document.getElementById('chatCount'),
+      displayRoomCode: document.getElementById('displayRoomCode'),
+      chatMessages: document.getElementById('chatMessages'),
+      chatForm: document.getElementById('chatForm'),
+      chatInput: document.getElementById('chatInput'),
+      toastContainer: document.getElementById('toastContainer'),
+      fps30: document.getElementById('fps30'),
+      fps60: document.getElementById('fps60'),
+      httpsWarningBanner: document.getElementById('httpsWarningBanner')
+    };
+
+    // VERIFICA SE CONTEXTO É SEGURO
+    const isSecureContext = window.isSecureContext || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    if (!isSecureContext) {
+      DOM.httpsWarningBanner.classList.remove('hidden');
+    }
+
+    function showToast(msg, type = 'info') {
+      const toast = document.createElement('div');
+      toast.className = `toast ${type}`;
+      toast.textContent = msg;
+      DOM.toastContainer.appendChild(toast);
+      setTimeout(() => toast.remove(), 3500);
+    }
+
+    function setStatus(text, mode) {
+      DOM.statusText.textContent = text;
+      DOM.statusDot.className = 'status-dot ' + (mode || '');
+    }
+
+    function generateCode() {
+      return Math.random().toString(36).substring(2, 8).toLowerCase();
+    }
+
+    // CONFIGURAÇÃO FPS
+    DOM.fps30.addEventListener('click', () => {
+      STATE.targetFps = 30;
+      DOM.fps30.classList.add('active');
+      DOM.fps60.classList.remove('active');
+    });
+
+    DOM.fps60.addEventListener('click', () => {
+      STATE.targetFps = 60;
+      DOM.fps60.classList.add('active');
+      DOM.fps30.classList.remove('active');
+    });
+
+    // INICIAR COMPARTILHAMENTO DE TELA
+    async function startScreenShare() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+        showToast('Navegador sem suporte direto a getDisplayMedia (Exige HTTPS no celular).', 'error');
+        return;
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getDisplayMedia({
+          video: {
+            frameRate: { ideal: STATE.targetFps, max: STATE.targetFps }
+          },
+          audio: true
+        });
+
+        STATE.stream = stream;
+        STATE.isHost = true;
+
+        // Detector de encerramento nativo
+        stream.getVideoTracks()[0].onended = stopStream;
+
+        const roomCode = generateCode();
+        const peer = new Peer('sc-' + roomCode);
+
+        peer.on('open', () => {
+          STATE.peer = peer;
+          DOM.welcomeScreen.classList.add('hidden');
+          DOM.playerControls.classList.remove('hidden');
+          DOM.btnStopStream.classList.remove('hidden');
+          DOM.displayRoomCode.textContent = roomCode.toUpperCase();
+          DOM.mainVideo.srcObject = stream;
+          DOM.mainVideo.muted = true; // Evita loop de áudio no transmissor
+
+          setStatus('Ao Vivo', 'live');
+          showToast('Transmissão de Tela Iniciada!', 'success');
+        });
+
+        peer.on('connection', (conn) => {
+          STATE.connections.push(conn);
+          
+          conn.on('data', (data) => {
+            if (data.type === 'JOIN') {
+              peer.call(conn.peer, STATE.stream);
+              addChatMessage('Sistema', `${data.username} entrou na sala.`);
+            } else if (data.type === 'CHAT') {
+              broadcastChat(data.username, data.message);
+              addChatMessage(data.username, data.message);
+            }
+          });
+        });
+
+        peer.on('error', (err) => {
+          showToast('Erro P2P: ' + err.message, 'error');
+        });
+
+      } catch (err) {
+        console.error(err);
+        if (err.name !== 'NotAllowedError') {
+          showToast('Erro ao capturar tela: ' + err.message, 'error');
+        }
+      }
+    }
+
+    // ENTRAR EM UMA SALA (VIEWER)
+    function joinRoom(code) {
+      if (!code) return showToast('Digite um código válido.', 'warning');
+      const cleanCode = code.trim().toLowerCase();
+      const hostPeerId = 'sc-' + cleanCode;
+      const peer = new Peer();
+
+      setStatus('Conectando...', 'connecting');
+
+      peer.on('open', () => {
+        STATE.peer = peer;
+        const conn = peer.connect(hostPeerId);
+        STATE.dataConn = conn;
+
+        conn.on('open', () => {
+          conn.send({ type: 'JOIN', username: STATE.username });
+          DOM.welcomeScreen.classList.add('hidden');
+          DOM.playerControls.classList.remove('hidden');
+          DOM.displayRoomCode.textContent = cleanCode.toUpperCase();
+          setStatus('Conectado', 'live');
+          showToast('Conectado à sala!', 'success');
+        });
+
+        conn.on('data', (data) => {
+          if (data.type === 'CHAT') {
+            addChatMessage(data.username, data.message);
+          }
+        });
+
+        peer.on('call', (call) => {
+          call.answer();
+          call.on('stream', (remoteStream) => {
+            DOM.mainVideo.srcObject = remoteStream;
+            DOM.mainVideo.play().catch(() => {
+              DOM.audioOverlay.classList.remove('hidden');
+            });
+          });
+        });
+      });
+
+      peer.on('error', () => {
+        showToast('Sala não encontrada ou offline.', 'error');
+        setStatus('Erro', '');
+      });
+    }
+
+    function stopStream() {
+      if (STATE.stream) {
+        STATE.stream.getTracks().forEach(t => t.stop());
+      }
+      if (STATE.peer) STATE.peer.destroy();
+      location.reload();
+    }
+
+    // CHAT
+    DOM.chatForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const text = DOM.chatInput.value.trim();
+      if (!text) return;
+
+      if (STATE.isHost) {
+        broadcastChat(STATE.username + ' (Host)', text);
+        addChatMessage('Você', text);
+      } else if (STATE.dataConn && STATE.dataConn.open) {
+        STATE.dataConn.send({ type: 'CHAT', username: STATE.username, message: text });
+        addChatMessage('Você', text);
+      }
+
+      DOM.chatInput.value = '';
+    });
+
+    function broadcastChat(username, message) {
+      STATE.connections.forEach(c => {
+        if (c.open) c.send({ type: 'CHAT', username, message });
+      });
+    }
+
+    function addChatMessage(user, msg) {
+      const div = document.createElement('div');
+      div.className = 'chat-msg';
+      div.innerHTML = `<span class="chat-user">${escapeHtml(user)}:</span> <span>${escapeHtml(msg)}</span>`;
+      DOM.chatMessages.appendChild(div);
+      DOM.chatMessages.scrollTop = DOM.chatMessages.scrollHeight;
+
+      STATE.messageCount++;
+      DOM.chatCount.textContent = STATE.messageCount;
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, m => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'}[m]));
+    }
+
+    // CONTROLES
+    DOM.btnStartScreen.addEventListener('click', startScreenShare);
+    DOM.btnJoinRoom.addEventListener('click', () => joinRoom(DOM.inputRoomId.value));
+    DOM.btnStopStream.addEventListener('click', stopStream);
+
+    DOM.btnUnmute.addEventListener('click', () => {
+      DOM.mainVideo.play();
+      DOM.audioOverlay.classList.add('hidden');
+    });
+
+    DOM.btnCopyCode.addEventListener('click', () => {
+      const code = DOM.displayRoomCode.textContent;
+      const url = `${window.location.origin}${window.location.pathname}?room=${code.toLowerCase()}`;
+      navigator.clipboard.writeText(url);
+      showToast('Link da sala copiado!', 'success');
+    });
+
+    DOM.btnFullscreen.addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        DOM.mainVideo.requestFullscreen().catch(() => {});
+      } else {
+        document.exitFullscreen();
+      }
+    });
+
+    DOM.btnPiP.addEventListener('click', async () => {
+      try {
+        if (document.pictureInPictureElement) {
+          await document.exitPictureInPicture();
+        } else if (document.pictureInPictureEnabled) {
+          await DOM.mainVideo.requestPictureInPicture();
+        }
+      } catch (e) {
+        showToast('Picture-in-Picture não suportado.', 'warning');
+      }
+    });
+
+    DOM.btnToggleMobileChat.addEventListener('click', () => {
+      DOM.chatDrawer.classList.toggle('open');
+    });
+
+    DOM.mainVideo.addEventListener('click', () => {
+      DOM.chatDrawer.classList.remove('open');
+    });
+
+    // AUTO-CONECTAR SE HOUVER PARAMETRO NA URL
+    window.addEventListener('load', () => {
+      const param = new URLSearchParams(window.location.search).get('room');
+      if (param) {
+        DOM.inputRoomId.value = param;
+        joinRoom(param);
+      }
+    });
+  </script>
+</body>
+</html>
